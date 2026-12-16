@@ -4,6 +4,7 @@
 #include <QtCore/QByteArray>
 #include <QtCore/QCoreApplication>
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <cstring>
 #include <ctime>
@@ -172,6 +173,11 @@ bool window_alpha() { return g_windowAlpha; }
 // was. Only async-signal-safe calls run in the handlers.
 static int g_crashFd = -1;
 static pthread_t g_uiThread;
+// The scene graph's render thread (one per window; the last one seen):
+// a "freeze" can be rendering stuck (say, waiting for the compositor)
+// while the interface thread itself idles.
+static std::atomic<bool> g_haveRenderThread{false};
+static pthread_t g_renderThread;
 static void write_str(const char *s) { if (g_crashFd >= 0) { ssize_t r = write(g_crashFd, s, strlen(s)); (void)r; } }
 static void write_num(long v) {
     char buf[24]; int i = 23; buf[i] = 0;
@@ -200,7 +206,10 @@ static void on_crash(int sig) {
     signal(sig, SIG_DFL);
     raise(sig);
 }
-static void on_dump(int) { write_stack("The interface was stuck in:"); }
+static void on_dump(int) {
+    const bool render = g_haveRenderThread.load() && pthread_equal(pthread_self(), g_renderThread);
+    write_stack(render ? "Rendering was stuck in:" : "The interface was stuck in:");
+}
 void install_crash_log(rust::Str path) {
     std::string p(path.data(), path.size());
     g_crashFd = open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
@@ -228,6 +237,8 @@ rust::String window_compositing() {
     const QString platform = QGuiApplication::platformName();
     if (platform.startsWith(QLatin1String("wayland"))) return rust::String("wayland");
     if (platform != QLatin1String("xcb")) return rust::String(platform.toStdString());
+    // X11 inside a Wayland session: XWayland (QT_QPA_PLATFORM=xcb).
+    if (qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) return rust::String("xwayland");
 #if QT_CONFIG(xcb)
     auto *x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
     void *lib = dlopen("libxcb.so.1", RTLD_LAZY | RTLD_NOLOAD);
@@ -265,7 +276,11 @@ rust::String window_compositing() {
 }
 
 // From the watchdog thread: the UI thread writes its own stack.
-void dump_ui_stack() { if (g_crashFd >= 0) pthread_kill(g_uiThread, SIGRTMIN + 6); }
+void dump_ui_stack() {
+    if (g_crashFd < 0) return;
+    pthread_kill(g_uiThread, SIGRTMIN + 6);
+    if (g_haveRenderThread.load()) pthread_kill(g_renderThread, SIGRTMIN + 6);
+}
 
 // Qt on Wayland waits for the compositor's "frame done" after each frame;
 // if none arrives in time it marks the window unexposed and stops drawing
@@ -276,6 +291,20 @@ void dump_ui_stack() { if (g_crashFd >= 0) pthread_kill(g_uiThread, SIGRTMIN + 6
 // for about 3 seconds and recovers it: first by asking for a frame, then
 // by unmapping and remapping it, which makes the compositor start over.
 void start_expose_guard() {
+    // Note each window's render thread for freeze reports.
+    auto *hooker = new QTimer(QCoreApplication::instance());
+    QObject::connect(hooker, &QTimer::timeout, hooker, [] {
+        for (QWindow *w : QGuiApplication::topLevelWindows()) {
+            auto *qw = qobject_cast<QQuickWindow *>(w);
+            if (!qw || qw->property("oynixRenderHook").toBool()) continue;
+            qw->setProperty("oynixRenderHook", true);
+            QObject::connect(qw, &QQuickWindow::beforeSynchronizing, qw, [] {
+                g_renderThread = pthread_self();
+                g_haveRenderThread.store(true);
+            }, Qt::DirectConnection);
+        }
+    });
+    hooker->start(1000);
     if (QGuiApplication::platformName() != QLatin1String("wayland")) return;
     auto *timer = new QTimer(QCoreApplication::instance());
     auto *stuck = new QHash<QWindow *, int>();

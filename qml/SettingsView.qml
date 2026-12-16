@@ -492,9 +492,12 @@ Rectangle {
                     readonly property string comp: Core.windowCompositing()
                     Txt {
                         Layout.fillWidth: true; Layout.preferredWidth: 420; wrapMode: Text.WordWrap; font.pixelSize: 12
-                        color: parent.comp === "x11-none" || !Theme.seeThrough ? Theme.warning : Theme.textDim
+                        color: parent.comp === "x11-none" || parent.comp === "xwayland" || vulkanX11 || !Theme.seeThrough ? Theme.warning : Theme.textDim
+                        readonly property bool vulkanX11: /^Vulkan/.test(Core.graphics) && parent.comp !== "wayland"
                         text: !Theme.seeThrough ? qsTr("Restart OyNIx to see through the window (it was started with OYNIX_OPAQUE_WINDOW=1).")
                             : parent.comp === "x11-none" ? qsTr("Your desktop isn't running a compositor, so no window can be see-through. Turn on compositing in your desktop's settings, or run one such as picom.")
+                            : vulkanX11 ? qsTr("OyNIx is drawing with Vulkan on X11, which many drivers can only draw opaque. Restart OyNIx: with this theme chosen it starts with OpenGL, which can see through.")
+                            : parent.comp === "xwayland" ? qsTr("OyNIx is running through XWayland (QT_QPA_PLATFORM=xcb), where Hyprland and others may show it opaque or unblurred. Start it with oynix --wayland, or set QT_QPA_PLATFORM=\"wayland;xcb\", for a see-through window.")
                             : parent.comp === "x11" || parent.comp === "wayland" ? qsTr("The desktop shows through the window's bars and pages. Blurring it is up to your desktop (KWin, Hyprland, or picom with blur).")
                             : qsTr("This platform (%1) may not show see-through windows.").arg(parent.comp)
                     }

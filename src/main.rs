@@ -226,11 +226,11 @@ fn main() {
         .clone()
         .or_else(|| std::env::var("OYNIX_GPU").ok())
         .and_then(|s| gpu::Backend::parse(&s));
-    let selection = gpu::select(requested);
-
     // Chromium switches that depend on user settings must be set before
     // Qt WebEngine initialises.
     let early = core::settings::Settings::load();
+    let see_through = core::hyper::wants_transparent_window(&early.hypertheme);
+    let selection = gpu::select(requested, see_through);
     let mut chromium = std::env::var("QTWEBENGINE_CHROMIUM_FLAGS").unwrap_or_default();
     chromium.push_str(if early.smooth_scrolling { " --enable-smooth-scrolling" } else { " --disable-smooth-scrolling" });
     // Chromium's own Vulkan compositor is experimental on Linux and can hang
@@ -254,7 +254,7 @@ fn main() {
     // themes paint every pixel, so nothing changes for them.
     // OYNIX_OPAQUE_WINDOW=1 turns it off (then only such a theme chosen
     // before start-up gets one).
-    if std::env::var("OYNIX_OPAQUE_WINDOW").map_or(true, |v| v != "1") || core::hyper::wants_transparent_window(&early.hypertheme) {
+    if std::env::var("OYNIX_OPAQUE_WINDOW").map_or(true, |v| v != "1") || see_through {
         native::ffi::enable_window_alpha();
     }
 
