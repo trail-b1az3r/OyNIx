@@ -27,6 +27,8 @@
 #include <QtCore/QUrl>
 #include <QtCore/QtGlobal>
 #include <QtGui/QGuiApplication>
+#include <QtGui/qguiapplication_platform.h>
+#include <dlfcn.h>
 #include <QtNetwork/QNetworkProxyFactory>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkRequest>
@@ -218,6 +220,50 @@ void install_crash_log(rust::Str path) {
     // A real-time signal: Chromium, running in this process, may use SIGUSR1/2.
     sigaction(SIGRTMIN + 6, &sd, nullptr);
 }
+// Whether the desktop can show a see-through window: "wayland" (always),
+// "x11" (a compositor is running), "x11-none" (no compositor: nothing
+// can be see-through), or the platform's name. On X11 a compositor owns
+// the _NET_WM_CM_S<screen> selection; libxcb is loaded at run time.
+rust::String window_compositing() {
+    const QString platform = QGuiApplication::platformName();
+    if (platform.startsWith(QLatin1String("wayland"))) return rust::String("wayland");
+    if (platform != QLatin1String("xcb")) return rust::String(platform.toStdString());
+#if QT_CONFIG(xcb)
+    auto *x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+    void *lib = dlopen("libxcb.so.1", RTLD_LAZY | RTLD_NOLOAD);
+    if (!lib) lib = dlopen("libxcb.so.1", RTLD_LAZY);
+    if (!x11 || !lib) return rust::String("x11");
+    struct Cookie { unsigned int sequence; };
+    struct AtomReply { uint8_t type, pad; uint16_t seq; uint32_t length; uint32_t atom; };
+    struct OwnerReply { uint8_t type, pad; uint16_t seq; uint32_t length; uint32_t owner; };
+    using InternAtom = Cookie (*)(void *, uint8_t, uint16_t, const char *);
+    using InternAtomReply = AtomReply *(*)(void *, Cookie, void **);
+    using GetOwner = Cookie (*)(void *, uint32_t);
+    using GetOwnerReply = OwnerReply *(*)(void *, Cookie, void **);
+    auto internAtom = reinterpret_cast<InternAtom>(dlsym(lib, "xcb_intern_atom"));
+    auto internAtomReply = reinterpret_cast<InternAtomReply>(dlsym(lib, "xcb_intern_atom_reply"));
+    auto getOwner = reinterpret_cast<GetOwner>(dlsym(lib, "xcb_get_selection_owner"));
+    auto getOwnerReply = reinterpret_cast<GetOwnerReply>(dlsym(lib, "xcb_get_selection_owner_reply"));
+    if (!internAtom || !internAtomReply || !getOwner || !getOwnerReply) return rust::String("x11");
+    // The default screen, from DISPLAY (":0" or ":0.1").
+    int screen = 0;
+    const QByteArray display = qgetenv("DISPLAY");
+    const int dot = display.lastIndexOf('.'), colon = display.lastIndexOf(':');
+    if (dot > colon) screen = display.mid(dot + 1).toInt();
+    const std::string name = "_NET_WM_CM_S" + std::to_string(screen);
+    void *c = x11->connection();
+    AtomReply *atom = internAtomReply(c, internAtom(c, 0, uint16_t(name.size()), name.c_str()), nullptr);
+    if (!atom) return rust::String("x11");
+    OwnerReply *owner = getOwnerReply(c, getOwner(c, atom->atom), nullptr);
+    const bool composited = owner && owner->owner != 0;
+    free(atom);
+    free(owner);
+    return rust::String(composited ? "x11" : "x11-none");
+#else
+    return rust::String("x11");
+#endif
+}
+
 // From the watchdog thread: the UI thread writes its own stack.
 void dump_ui_stack() { if (g_crashFd >= 0) pthread_kill(g_uiThread, SIGRTMIN + 6); }
 

@@ -17,6 +17,7 @@ void enable_window_alpha();
 bool window_alpha();
 void install_crash_log(rust::Str path);
 void dump_ui_stack();
+rust::String window_compositing();
 
 // Must run before QGuiApplication is constructed.
 void init_webengine();

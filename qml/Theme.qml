@@ -78,6 +78,9 @@ QtObject {
     // own tint is the one layer over the desktop), the surface otherwise.
     readonly property color page: seeThrough ? "transparent" : surface
     readonly property real surfaceOpacity: windowSetting.surfaces !== undefined ? windowSetting.surfaces : 0.4
+    // Settings › Appearance › Web pages: how solid pages are in a see-through
+    // theme (1 = solid; less lets the desktop show through them too).
+    readonly property real pageOpacity: { if (!seeThrough) return 1; var v = JSON.parse(Core.settingsJson).seeThroughPages; return v > 0 && v < 1 ? v : 1 }
     // What the window draws: the theme's backdrop (background.zsg drawn, or
     // a picture), the global.zsg overlay, and the power theme's QML parts.
     readonly property string backdrop: hyperOn && hyper.background ? hyper.background : ""

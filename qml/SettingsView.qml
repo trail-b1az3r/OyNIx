@@ -483,6 +483,29 @@ Rectangle {
                         }
                     }
                 }
+                // A see-through theme (Liquid Glass): whether this desktop can
+                // show it, and how solid web pages are.
+                Divider { visible: Theme.wantsSeeThrough }
+                Row_ {
+                    visible: Theme.wantsSeeThrough
+                    label: qsTr("Window")
+                    readonly property string comp: Core.windowCompositing()
+                    Txt {
+                        Layout.fillWidth: true; Layout.preferredWidth: 420; wrapMode: Text.WordWrap; font.pixelSize: 12
+                        color: parent.comp === "x11-none" || !Theme.seeThrough ? Theme.warning : Theme.textDim
+                        text: !Theme.seeThrough ? qsTr("Restart OyNIx to see through the window (it was started with OYNIX_OPAQUE_WINDOW=1).")
+                            : parent.comp === "x11-none" ? qsTr("Your desktop isn't running a compositor, so no window can be see-through. Turn on compositing in your desktop's settings, or run one such as picom.")
+                            : parent.comp === "x11" || parent.comp === "wayland" ? qsTr("The desktop shows through the window's bars and pages. Blurring it is up to your desktop (KWin, Hyprland, or picom with blur).")
+                            : qsTr("This platform (%1) may not show see-through windows.").arg(parent.comp)
+                    }
+                }
+                ChoiceRow {
+                    visible: Theme.wantsSeeThrough
+                    label: qsTr("Web pages")
+                    hint: qsTr("Pages are solid by default, so they read as they're meant to. Lower it to let the desktop show through pages too.")
+                    key: "seeThroughPages"
+                    options: [{ v: 1, t: qsTr("Solid") }, { v: 0.9, t: "90%" }, { v: 0.8, t: "80%" }, { v: 0.7, t: "70%" }, { v: 0.55, t: "55%" }]
+                }
                 Divider {}
                 Row_ {
                     label: qsTr("Install")
