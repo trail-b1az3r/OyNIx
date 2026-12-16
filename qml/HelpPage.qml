@@ -12,7 +12,11 @@ Rectangle {
     color: Theme.page
 
     readonly property var topics: [
-        { id: "new", icon: "star", title: qsTr("What's new in 5.5.0"), body: qsTr(
+        { id: "new", icon: "star", title: qsTr("What's new in 5.5.1"), body: qsTr(
+"## What's new in 5.5.1\n\n" +
+"**Fewer crashes.** Opening a page from Settings (or leaving Games or the Start page) could freeze OyNIx and then crash it. Fixed. If OyNIx ever freezes or crashes, Settings › About › Responsiveness now notes where, to include when you report it.\n\n" +
+"**See-through, everywhere it can be.** Liquid Glass applies as soon as you choose it, with no restart. Settings › Appearance tells you if your desktop can't show a see-through window (no compositor, OyNIx running through XWayland), and **Web pages** can let the desktop show through pages too. On X11 and XWayland OyNIx draws with OpenGL for a see-through theme, since many Vulkan drivers can't.\n\n" +
+"**Glass and motion.** A theme's glass (blur, tint, opacity) now styles bars, tabs, fields, buttons, cards and menus. Power hyperthemes can animate: animate.zxx sets hover, press, page, tab and menu motion; animations.zsg plays a looping shader over the window; animations.qml reacts as pages, tabs and menus appear. Liquid Glass uses all three.\n\n" +
 "## What's new in 5.5.0\n\n" +
 "**Liquid Glass, see-through.** The new built-in **Liquid Glass** power hypertheme makes the OyNIx window itself glass: your desktop shows through the toolbar, the Start page and Settings, behind clear bars and cards with a light rim and a bright top sheen, in light and dark. Web pages stay solid inside the glass. On Hyprland, KWin or picom with blur, what's behind is frosted too. Pick it in Settings › Appearance › Hypertheme; it applies fully after a restart.\n\n" +
 "**Power hyperthemes.** A `.phypertheme` can restyle OyNIx from the inside: global.zxx sets the glass and other global settings, global.zsg lays a shader over the window, global.qml adds layers over or behind the interface, effect.qml applies an effect to the whole interface, format-panel.qt changes bar heights, font sizes and spacing, and styles.tsx styles buttons, cards, fields and tabs. A theme's programs can import its own modules (modules/*.zxx, include/*.zsx), and it can carry pictures. Installing one asks you first, because its QML runs in OyNIx. Aurora Glass (themes/aurora-glass) shows every part.\n\n" +

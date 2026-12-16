@@ -22,6 +22,9 @@ AbstractButton {
     implicitWidth: 40
     implicitHeight: 40
     hoverEnabled: true
+    // A power theme's animate.zxx: hover and press scale (1 = none).
+    scale: !enabled ? 1 : pressed ? Theme.pressScale : hovered ? Theme.hoverScale : 1
+    Behavior on scale { enabled: Theme.hoverScale !== 1 || Theme.pressScale !== 1; NumberAnimation { duration: Theme.animFast; easing.type: Theme.easing } }
     focusPolicy: Qt.NoFocus
 
     // 5.4 Liquid Glass: clear at rest; a glass capsule (translucent fill,

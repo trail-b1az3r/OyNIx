@@ -483,6 +483,32 @@ Rectangle {
                         }
                     }
                 }
+                // A see-through theme (Liquid Glass): whether this desktop can
+                // show it, and how solid web pages are.
+                Divider { visible: Theme.wantsSeeThrough }
+                Row_ {
+                    visible: Theme.wantsSeeThrough
+                    label: qsTr("Window")
+                    readonly property string comp: Core.windowCompositing()
+                    Txt {
+                        Layout.fillWidth: true; Layout.preferredWidth: 420; wrapMode: Text.WordWrap; font.pixelSize: 12
+                        color: parent.comp === "x11-none" || parent.comp === "xwayland" || vulkanX11 || !Theme.seeThrough ? Theme.warning : Theme.textDim
+                        readonly property bool vulkanX11: /^Vulkan/.test(Core.graphics) && parent.comp !== "wayland"
+                        text: !Theme.seeThrough ? qsTr("Restart OyNIx to see through the window (it was started with OYNIX_OPAQUE_WINDOW=1).")
+                            : parent.comp === "x11-none" ? qsTr("Your desktop isn't running a compositor, so no window can be see-through. Turn on compositing in your desktop's settings, or run one such as picom.")
+                            : vulkanX11 ? qsTr("OyNIx is drawing with Vulkan on X11, which many drivers can only draw opaque. Restart OyNIx: with this theme chosen it starts with OpenGL, which can see through.")
+                            : parent.comp === "xwayland" ? qsTr("OyNIx is running through XWayland (QT_QPA_PLATFORM=xcb), where Hyprland and others may show it opaque or unblurred. Start it with oynix --wayland, or set QT_QPA_PLATFORM=\"wayland;xcb\", for a see-through window.")
+                            : parent.comp === "x11" || parent.comp === "wayland" ? qsTr("The desktop shows through the window's bars and pages. Blurring it is up to your desktop (KWin, Hyprland, or picom with blur).")
+                            : qsTr("This platform (%1) may not show see-through windows.").arg(parent.comp)
+                    }
+                }
+                ChoiceRow {
+                    visible: Theme.wantsSeeThrough
+                    label: qsTr("Web pages")
+                    hint: qsTr("Pages are solid by default, so they read as they're meant to. Lower it to let the desktop show through pages too.")
+                    key: "seeThroughPages"
+                    options: [{ v: 1, t: qsTr("Solid") }, { v: 0.9, t: "90%" }, { v: 0.8, t: "80%" }, { v: 0.7, t: "70%" }, { v: 0.55, t: "55%" }]
+                }
                 Divider {}
                 Row_ {
                     label: qsTr("Install")
@@ -1401,8 +1427,8 @@ Rectangle {
                     wrapMode: Text.WordWrap; elide: Text.ElideNone
                     color: Theme.textDim; font.pixelSize: 12
                     text: freezeSection.log === ""
-                          ? qsTr("No freezes recorded. If OyNIx stops responding for more than a second and a half, it is noted here.")
-                          : qsTr("Times OyNIx stopped responding, newest last. Include these when reporting a problem.")
+                          ? qsTr("No freezes or crashes recorded. If OyNIx stops responding for more than a second and a half, or closes unexpectedly, it is noted here with where it was.")
+                          : qsTr("Times OyNIx stopped responding or crashed, newest last, with where it was. Include these when reporting a problem.")
                 }
                 Txt {
                     visible: freezeSection.log !== ""
@@ -1411,6 +1437,7 @@ Rectangle {
                     font.family: "monospace"; font.pixelSize: 11
                     textFormat: Text.PlainText
                     text: freezeSection.log.split("\n").map(function (l) {
+                        if (!/^\d/.test(l)) return l // a backtrace line under a crash or freeze
                         var p = l.split(" "), t = new Date(parseInt(p[0]) * 1000)
                         return t.toLocaleString(Qt.locale(), "d MMM HH:mm:ss") + "  " + p.slice(1).join(" ")
                     }).join("\n")

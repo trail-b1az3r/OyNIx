@@ -48,7 +48,9 @@ impl Version {
         }
         let mut nums = [0; 3];
         nums[..parts.len()].copy_from_slice(&parts);
-        let pre = rest.trim_start_matches(['-', '+']).split('+').next().unwrap_or("").to_string();
+        // "-beta.1" is a pre-release; "+nightly.20261216" is build metadata
+        // (a nightly of this version), which doesn't change the order.
+        let pre = if rest.starts_with('+') { String::new() } else { rest.trim_start_matches('-').split('+').next().unwrap_or("").to_string() };
         Some(Version { nums, pre })
     }
 
@@ -454,6 +456,8 @@ mod tests {
         assert_eq!(v("v3.2.0.").nums, [3, 2, 0]);
         assert_eq!(v("v 4.1.1").nums, [4, 1, 1]);
         assert_eq!(v("v1.1-dev").pre, "dev");
+        assert_eq!(v("5.5.0+nightly.20261216"), v("5.5.0"));
+        assert_eq!(v("5.5.0-rc.1+build.7").pre, "rc.1");
         assert_eq!(v("5.2").nums, [5, 2, 0]);
         assert!(Version::parse("latest").is_none());
         assert!(v("5.2.0") > v("5.1.9"));

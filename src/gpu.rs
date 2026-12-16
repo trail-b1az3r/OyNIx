@@ -128,7 +128,11 @@ fn wayland_session() -> bool {
 /// waits for frame callbacks with a timeout instead. Elsewhere use Vulkan
 /// when a real (non-CPU) 1.2+ device exists, else desktop OpenGL (GLX on
 /// X11 cannot hand Chromium a GLES context).
-pub fn select(requested: Option<Backend>) -> Selection {
+///
+/// `see_through`: the chosen theme makes the window see-through. On X11
+/// (and XWayland) that needs OpenGL: Vulkan drivers there, NVIDIA's among
+/// them, often draw only opaque windows.
+pub fn select(requested: Option<Backend>, see_through: bool) -> Selection {
     match requested {
         Some(Backend::Vulkan) => match probe_vulkan() {
             Some(v) => Selection { backend: Backend::Vulkan, detail: format!("Vulkan {} · {}", v.version(), v.device) },
@@ -139,6 +143,7 @@ pub fn select(requested: Option<Backend>) -> Selection {
         },
         Some(b) => Selection { backend: b, detail: b.name().to_string() },
         None if wayland_session() => Selection { backend: Backend::Gles, detail: "OpenGL ES (EGL) · Wayland default".into() },
+        None if see_through => Selection { backend: Backend::OpenGl, detail: "OpenGL · for a see-through window".into() },
         None => match probe_vulkan() {
             Some(v) if !v.driver_is_cpu => Selection { backend: Backend::Vulkan, detail: format!("Vulkan {} · {}", v.version(), v.device) },
             _ => Selection { backend: Backend::OpenGl, detail: "OpenGL".into() },

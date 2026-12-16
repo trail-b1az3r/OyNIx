@@ -309,6 +309,12 @@ pub mod qobject {
         /// Windows have an alpha channel (a see-through theme was chosen at start-up).
         #[qinvokable]
         fn window_alpha(self: &Core) -> bool;
+        /// Whether the desktop can show a see-through window: "wayland", "x11", "x11-none" (no compositor), or the platform.
+        #[qinvokable]
+        fn window_compositing(self: &Core) -> QString;
+        /// The chosen power theme's animations.zsg as a sprite sheet: its URL, or "" while it's drawn.
+        #[qinvokable]
+        fn hypertheme_animation_sheet(self: &Core, width: i32, height: i32, frames: i32) -> QString;
         /// Remove an installed hypertheme (built-ins can't be): { ok } or { error }.
         #[qinvokable]
         fn uninstall_hypertheme(self: Pin<&mut Core>, file: &QString) -> QString;
@@ -1561,6 +1567,14 @@ impl qobject::Core {
 
     pub fn window_alpha(&self) -> bool {
         crate::bridge::native::ffi::window_alpha()
+    }
+
+    pub fn window_compositing(&self) -> QString {
+        QString::from(&crate::bridge::native::ffi::window_compositing())
+    }
+
+    pub fn hypertheme_animation_sheet(&self, width: i32, height: i32, frames: i32) -> QString {
+        QString::from(&crate::core::hyper::animation_sheet(&self.settings.hypertheme, width.max(1) as u32, height.max(1) as u32, frames.max(1) as u32))
     }
 
     pub fn uninstall_hypertheme(mut self: Pin<&mut Self>, file: &QString) -> QString {

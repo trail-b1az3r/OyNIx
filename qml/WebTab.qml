@@ -12,6 +12,32 @@ Item {
     property var win
 
     readonly property bool isCurrent: index === win.currentIndex
+    // A power theme's animate.zxx: how a page comes in when its tab is
+    // shown (page.enter: "fade", "rise", "zoom", "slide" or "none").
+    property real enterShift: 0
+    property real enterScale: 1
+    transform: [
+        Scale { origin.x: tab.width / 2; origin.y: tab.height / 2; xScale: tab.enterScale; yScale: tab.enterScale },
+        Translate { x: Theme.pageEnter === "slide" ? tab.enterShift : 0; y: Theme.pageEnter === "rise" ? tab.enterShift : 0 }
+    ]
+    onIsCurrentChanged: if (isCurrent) playEnter()
+    function playEnter() {
+        var k = Theme.pageEnter
+        if (k === "none" || Theme.pageDuration <= 0) return
+        enterAnim.stop()
+        tab.opacity = 0
+        tab.enterShift = k === "rise" ? 18 : k === "slide" ? 36 : 0
+        tab.enterScale = k === "zoom" ? 0.97 : 1
+        enterAnim.start()
+        Theme.animEvent("pageShown", tab)
+    }
+    ParallelAnimation {
+        id: enterAnim
+        NumberAnimation { target: tab; property: "opacity"; to: 1; duration: Theme.pageDuration; easing.type: Theme.easing }
+        NumberAnimation { target: tab; property: "enterShift"; to: 0; duration: Theme.pageDuration; easing.type: Theme.easing }
+        NumberAnimation { target: tab; property: "enterScale"; to: 1; duration: Theme.pageDuration; easing.type: Theme.easing }
+        onStopped: { tab.opacity = 1; tab.enterShift = 0; tab.enterScale = 1 }
+    }
     readonly property bool internal: (model.url || "").indexOf("oynix://") === 0
     readonly property var view: webLoader.item
     property var pendingRequest: null
@@ -192,7 +218,11 @@ Item {
         function onTreeTabsChanged() { if (Core.treeTabs) tab.readOutline() }
     }
 
-    Component.onCompleted: if (internal && !model.title) model.title = titleFor(model.url)
+    Component.onCompleted: {
+        if (internal && !model.title) model.title = titleFor(model.url)
+        pageComponent = pageWantedComponent
+        pageActive = pageWanted
+    }
     onInternalChanged: if (internal) model.title = titleFor(model.url)
 
     function titleFor(u) {
@@ -239,9 +269,44 @@ Item {
     // Light-weight preview for the tab overview / hover cards.
     function snapshot() {
         var target = view ? view : pageLoader.item
-        if (!target || !tab.visible || win.privateMode) return
-        target.grabToImage(function (res) { tab.model.thumb = res.url.toString() }, Qt.size(480, 300))
+        if (!target || !tab.visible || win.privateMode || grabbing) return
+        grabbing = true
+        grabGuard.restart()
+        var ok = target.grabToImage(function (res) {
+            tab.model.thumb = res.url.toString()
+            tab.grabDone()
+        }, Qt.size(480, 300))
+        if (!ok) grabDone()
     }
+    // An internal page (Settings, Games, the Start page…) is never destroyed
+    // or swapped in the middle of something it started: a click on "open
+    // this page" runs inside the page, and the grab for the tab's thumbnail
+    // is still being drawn. Both used to free the page under their feet
+    // (a freeze, then a crash). The change waits for the event loop and for
+    // the grab.
+    property bool grabbing: false
+    function grabDone() { grabbing = false; grabGuard.stop(); pageSync.restart() }
+    Timer { id: grabGuard; interval: 1500; onTriggered: tab.grabDone() }
+    readonly property bool pageWanted: tab.internal && !webLoader.active && tab.isCurrent
+    readonly property Component pageWantedComponent: (tab.model.url || "").indexOf("oynix://history") === 0 ? historyPage
+                       : (tab.model.url || "").indexOf("oynix://settings") === 0 ? settingsPage
+                       : (tab.model.url || "").indexOf("oynix://privacy") === 0 ? privacyPage
+                       : (tab.model.url || "").indexOf("oynix://play") === 0 ? playPage
+                       : (tab.model.url || "").indexOf("oynix://help") === 0 ? helpPage : startPage
+    property bool pageActive: false
+    property Component pageComponent: null
+    function syncPage() {
+        if (grabbing) return
+        if (pageWanted) pageComponent = pageWantedComponent
+        pageActive = pageWanted
+    }
+    onPageWantedChanged: {
+        // Showing a page can happen at once; taking one away waits.
+        if (pageWanted && !pageActive) { pageComponent = pageWantedComponent; pageActive = true }
+        else pageSync.restart()
+    }
+    onPageWantedComponentChanged: pageSync.restart()
+    Timer { id: pageSync; interval: 0; onTriggered: tab.syncPage() }
 
     Loader {
         id: webLoader
@@ -253,12 +318,8 @@ Item {
     Loader {
         id: pageLoader
         anchors.fill: parent
-        active: tab.internal && !webLoader.active && tab.isCurrent
-        sourceComponent: (tab.model.url || "").indexOf("oynix://history") === 0 ? historyPage
-                       : (tab.model.url || "").indexOf("oynix://settings") === 0 ? settingsPage
-                       : (tab.model.url || "").indexOf("oynix://privacy") === 0 ? privacyPage
-                       : (tab.model.url || "").indexOf("oynix://play") === 0 ? playPage
-                       : (tab.model.url || "").indexOf("oynix://help") === 0 ? helpPage : startPage
+        active: tab.pageActive
+        sourceComponent: tab.pageComponent
     }
     Component {
         id: helpPage
@@ -416,7 +477,9 @@ Item {
             profile: tab.win.profile
             // Pages without their own background get white, as in every browser;
             // only force-darkened pages use the dark canvas.
-            backgroundColor: settings.forceDarkMode ? Theme.opaque(Theme.window) : "white"
+            backgroundColor: Theme.pageOpacity < 1 ? "transparent" : settings.forceDarkMode ? Theme.opaque(Theme.window) : "white"
+            // A see-through theme can let pages show the desktop too.
+            opacity: Theme.pageOpacity
             audioMuted: tab.model.muted
             lifecycleState: (Core.lowPowerMode && !tab.isCurrent && !recentlyAudible)
                             ? WebEngineView.LifecycleState.Frozen : WebEngineView.LifecycleState.Active
@@ -521,6 +584,7 @@ Item {
             onUrlChanged: {
                 var u = url.toString()
                 if (u !== "" && u !== tab.model.url) tab.model.url = u
+                if (u !== "" && tab.isCurrent) Theme.animEvent("navigated", u)
                 if (u !== "" && !tab.win.privateMode)
                     tab.win.app.extensionHost.tabEvent("webNavigation.onCommitted", [{ tabId: tab.model.uid, url: u, frameId: 0, processId: -1, timeStamp: Date.now(), transitionType: "link", transitionQualifiers: [] }])
                 tab.readerActive = false

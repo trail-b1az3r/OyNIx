@@ -38,8 +38,11 @@ jobs:
       - name: Build nightly packages
         run: |
           QMAKE="$QT_ROOT_DIR/bin/qmake" cargo test --locked
-          QMAKE="$QT_ROOT_DIR/bin/qmake" ./scripts/build-deb.sh nightly
-          QMAKE="$QT_ROOT_DIR/bin/qmake" ./scripts/build-pkg.sh nightly
+          # Package versions must start with a digit: this version plus
+          # build metadata, e.g. 5.5.0+nightly.20261216.
+          VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)+nightly.$(date -u +%Y%m%d)"
+          QMAKE="$QT_ROOT_DIR/bin/qmake" ./scripts/build-deb.sh "$VERSION"
+          QMAKE="$QT_ROOT_DIR/bin/qmake" ./scripts/build-pkg.sh "$VERSION"
 
       - name: Checksums
         run: |

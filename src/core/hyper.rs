@@ -46,7 +46,8 @@ pub fn resolved(file: &str, dark: bool) -> Value {
                 out["overlay"] = json!(url(&p));
             }
             if h.is_power() {
-                for (key, f) in [("globalQml", "global.qml"), ("effectQml", "effect.qml"), ("formatQml", "format-panel.qt")] {
+                out["animate"] = Value::Object(r.animate.clone());
+                for (key, f) in [("globalQml", "global.qml"), ("effectQml", "effect.qml"), ("formatQml", "format-panel.qt"), ("animationsQml", "animations.qml")] {
                     if dir.join(f).is_file() {
                         out[key] = json!(url(&dir.join(f)));
                     }
@@ -64,6 +65,55 @@ pub fn resolved(file: &str, dark: bool) -> Value {
         w.extend(warnings.into_iter().map(Value::String));
     }
     out
+}
+
+/// A power theme's animations.zsg as a sprite sheet of `frames` frames of
+/// `w`×`h`: its file:// URL once drawn, "" while it's being drawn (on a
+/// thread of its own; the shader runs on the CPU) or if there's none.
+pub fn animation_sheet(file: &str, w: u32, h: u32, frames: u32) -> String {
+    use std::sync::Mutex;
+    static BUSY: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+    // Sheets that couldn't be drawn aren't tried again until OyNIx restarts.
+    static FAILED: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+    if file.is_empty() {
+        return String::new();
+    }
+    super::paths::data_dir();
+    let Ok(theme) = stonedgem_hypertheme::load(file) else { return String::new() };
+    if !theme.is_power() || !theme.files.contains_key("animations.zsg") {
+        return String::new();
+    }
+    let Ok(dir) = unpacked(file, &theme) else { return String::new() };
+    let (w, h, frames) = (w.clamp(16, 640), h.clamp(16, 640), frames.clamp(1, 120));
+    let p = dir.join("rendered").join(format!("animations-{w}x{h}x{frames}.png"));
+    if p.is_file() {
+        return format!("file://{}", p.to_string_lossy());
+    }
+    {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.contains(&p) || FAILED.lock().unwrap_or_else(|e| e.into_inner()).contains(&p) {
+            return String::new();
+        }
+        busy.push(p.clone());
+    }
+    std::thread::spawn(move || {
+        let written = match stonedgem_hypertheme::animations_sheet(&theme, w, h, frames) {
+            Some(Ok(png)) => {
+                let tmp = p.with_extension("part");
+                p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&tmp, png).is_ok() && std::fs::rename(&tmp, &p).is_ok()
+            }
+            Some(Err(e)) => {
+                eprintln!("oynix: animations.zsg: {e}");
+                false
+            }
+            None => false,
+        };
+        if !written {
+            FAILED.lock().unwrap_or_else(|e| e.into_inner()).push(p.clone());
+        }
+        BUSY.lock().unwrap_or_else(|e| e.into_inner()).retain(|b| b != &p);
+    });
+    String::new()
 }
 
 /// Whether power theme `file` asks for a see-through window (global.zxx:
@@ -214,6 +264,29 @@ mod tests {
 
     /// The tests point XDG_* at their own folders; one at a time.
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn liquid_glass_animations() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("oynix-anim-test-{}", std::process::id()));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("XDG_CACHE_HOME", dir.join("cache"));
+        let r = resolved("liquid-glass.phypertheme", true);
+        assert_eq!(r["animate"]["page"]["enter"], "rise", "{r}");
+        assert!(r["animationsQml"].as_str().is_some_and(|u| u.ends_with("animations.qml")), "{r}");
+        // Drawn on a thread of its own: "" at first, then the file.
+        assert_eq!(animation_sheet("liquid-glass.phypertheme", 320, 200, 36), "");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let url = loop {
+            let u = animation_sheet("liquid-glass.phypertheme", 320, 200, 36);
+            if !u.is_empty() || std::time::Instant::now() > until {
+                break u;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        assert!(url.ends_with("animations-320x200x36.png"), "{url}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn aurora_glass_power_theme() {

@@ -4,6 +4,15 @@
 #include <QtCore/QByteArray>
 #include <QtCore/QCoreApplication>
 #include <algorithm>
+#include <atomic>
+#include <csignal>
+#include <cstring>
+#include <ctime>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <string>
+#include <unistd.h>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QJsonArray>
@@ -19,6 +28,8 @@
 #include <QtCore/QUrl>
 #include <QtCore/QtGlobal>
 #include <QtGui/QGuiApplication>
+#include <QtGui/qguiapplication_platform.h>
+#include <dlfcn.h>
 #include <QtNetwork/QNetworkProxyFactory>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkRequest>
@@ -156,6 +167,121 @@ void enable_window_alpha() {
 }
 bool window_alpha() { return g_windowAlpha; }
 
+// ── Crash and freeze reports ────────────────────────────────────────
+// Crashes and long freezes are written to the freeze log (Settings ›
+// About › Responsiveness) with a backtrace, so a report says where OyNIx
+// was. Only async-signal-safe calls run in the handlers.
+static int g_crashFd = -1;
+static pthread_t g_uiThread;
+// The scene graph's render thread (one per window; the last one seen):
+// a "freeze" can be rendering stuck (say, waiting for the compositor)
+// while the interface thread itself idles.
+static std::atomic<bool> g_haveRenderThread{false};
+static pthread_t g_renderThread;
+static void write_str(const char *s) { if (g_crashFd >= 0) { ssize_t r = write(g_crashFd, s, strlen(s)); (void)r; } }
+static void write_num(long v) {
+    char buf[24]; int i = 23; buf[i] = 0;
+    if (v <= 0) { buf[--i] = '0'; } else { while (v > 0 && i > 0) { buf[--i] = char('0' + v % 10); v /= 10; } }
+    write_str(buf + i);
+}
+static void write_stack(const char *what) {
+    void *frames[48];
+    int n = backtrace(frames, 48);
+    write_num(long(time(nullptr)));
+    write_str(" ");
+    write_str(what);
+    write_str("\n");
+    // One frame per line, indented (the log's reader shows them under the entry).
+    for (int i = 2; i < n; i++) {
+        write_str("  ");
+        backtrace_symbols_fd(frames + i, 1, g_crashFd);
+    }
+}
+static void on_crash(int sig) {
+    const char *name = sig == SIGSEGV ? "OyNIx crashed (SIGSEGV, invalid memory access) in:"
+                     : sig == SIGABRT ? "OyNIx crashed (SIGABRT, aborted) in:"
+                     : sig == SIGBUS ? "OyNIx crashed (SIGBUS) in:"
+                     : sig == SIGFPE ? "OyNIx crashed (SIGFPE) in:" : "OyNIx crashed (SIGILL) in:";
+    write_stack(name);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void on_dump(int) {
+    const bool render = g_haveRenderThread.load() && pthread_equal(pthread_self(), g_renderThread);
+    write_stack(render ? "Rendering was stuck in:" : "The interface was stuck in:");
+}
+void install_crash_log(rust::Str path) {
+    std::string p(path.data(), path.size());
+    g_crashFd = open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (g_crashFd < 0) return;
+    g_uiThread = pthread_self();
+    void *prime[1];
+    backtrace(prime, 1); // loads libgcc now, not inside a handler
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_crash;
+    sa.sa_flags = SA_RESETHAND;
+    for (int sig : { SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL }) sigaction(sig, &sa, nullptr);
+    struct sigaction sd;
+    memset(&sd, 0, sizeof sd);
+    sd.sa_handler = on_dump;
+    sd.sa_flags = SA_RESTART;
+    // A real-time signal: Chromium, running in this process, may use SIGUSR1/2.
+    sigaction(SIGRTMIN + 6, &sd, nullptr);
+}
+// Whether the desktop can show a see-through window: "wayland" (always),
+// "x11" (a compositor is running), "x11-none" (no compositor: nothing
+// can be see-through), or the platform's name. On X11 a compositor owns
+// the _NET_WM_CM_S<screen> selection; libxcb is loaded at run time.
+rust::String window_compositing() {
+    const QString platform = QGuiApplication::platformName();
+    if (platform.startsWith(QLatin1String("wayland"))) return rust::String("wayland");
+    if (platform != QLatin1String("xcb")) return rust::String(platform.toStdString());
+    // X11 inside a Wayland session: XWayland (QT_QPA_PLATFORM=xcb).
+    if (qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) return rust::String("xwayland");
+#if QT_CONFIG(xcb)
+    auto *x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+    void *lib = dlopen("libxcb.so.1", RTLD_LAZY | RTLD_NOLOAD);
+    if (!lib) lib = dlopen("libxcb.so.1", RTLD_LAZY);
+    if (!x11 || !lib) return rust::String("x11");
+    struct Cookie { unsigned int sequence; };
+    struct AtomReply { uint8_t type, pad; uint16_t seq; uint32_t length; uint32_t atom; };
+    struct OwnerReply { uint8_t type, pad; uint16_t seq; uint32_t length; uint32_t owner; };
+    using InternAtom = Cookie (*)(void *, uint8_t, uint16_t, const char *);
+    using InternAtomReply = AtomReply *(*)(void *, Cookie, void **);
+    using GetOwner = Cookie (*)(void *, uint32_t);
+    using GetOwnerReply = OwnerReply *(*)(void *, Cookie, void **);
+    auto internAtom = reinterpret_cast<InternAtom>(dlsym(lib, "xcb_intern_atom"));
+    auto internAtomReply = reinterpret_cast<InternAtomReply>(dlsym(lib, "xcb_intern_atom_reply"));
+    auto getOwner = reinterpret_cast<GetOwner>(dlsym(lib, "xcb_get_selection_owner"));
+    auto getOwnerReply = reinterpret_cast<GetOwnerReply>(dlsym(lib, "xcb_get_selection_owner_reply"));
+    if (!internAtom || !internAtomReply || !getOwner || !getOwnerReply) return rust::String("x11");
+    // The default screen, from DISPLAY (":0" or ":0.1").
+    int screen = 0;
+    const QByteArray display = qgetenv("DISPLAY");
+    const int dot = display.lastIndexOf('.'), colon = display.lastIndexOf(':');
+    if (dot > colon) screen = display.mid(dot + 1).toInt();
+    const std::string name = "_NET_WM_CM_S" + std::to_string(screen);
+    void *c = x11->connection();
+    AtomReply *atom = internAtomReply(c, internAtom(c, 0, uint16_t(name.size()), name.c_str()), nullptr);
+    if (!atom) return rust::String("x11");
+    OwnerReply *owner = getOwnerReply(c, getOwner(c, atom->atom), nullptr);
+    const bool composited = owner && owner->owner != 0;
+    free(atom);
+    free(owner);
+    return rust::String(composited ? "x11" : "x11-none");
+#else
+    return rust::String("x11");
+#endif
+}
+
+// From the watchdog thread: the UI thread writes its own stack.
+void dump_ui_stack() {
+    if (g_crashFd < 0) return;
+    pthread_kill(g_uiThread, SIGRTMIN + 6);
+    if (g_haveRenderThread.load()) pthread_kill(g_renderThread, SIGRTMIN + 6);
+}
+
 // Qt on Wayland waits for the compositor's "frame done" after each frame;
 // if none arrives in time it marks the window unexposed and stops drawing
 // until one does. Some compositors (Hyprland, at times) never send it for
@@ -165,6 +291,20 @@ bool window_alpha() { return g_windowAlpha; }
 // for about 3 seconds and recovers it: first by asking for a frame, then
 // by unmapping and remapping it, which makes the compositor start over.
 void start_expose_guard() {
+    // Note each window's render thread for freeze reports.
+    auto *hooker = new QTimer(QCoreApplication::instance());
+    QObject::connect(hooker, &QTimer::timeout, hooker, [] {
+        for (QWindow *w : QGuiApplication::topLevelWindows()) {
+            auto *qw = qobject_cast<QQuickWindow *>(w);
+            if (!qw || qw->property("oynixRenderHook").toBool()) continue;
+            qw->setProperty("oynixRenderHook", true);
+            QObject::connect(qw, &QQuickWindow::beforeSynchronizing, qw, [] {
+                g_renderThread = pthread_self();
+                g_haveRenderThread.store(true);
+            }, Qt::DirectConnection);
+        }
+    });
+    hooker->start(1000);
     if (QGuiApplication::platformName() != QLatin1String("wayland")) return;
     auto *timer = new QTimer(QCoreApplication::instance());
     auto *stuck = new QHash<QWindow *, int>();

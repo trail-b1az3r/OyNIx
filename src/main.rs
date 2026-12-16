@@ -226,11 +226,11 @@ fn main() {
         .clone()
         .or_else(|| std::env::var("OYNIX_GPU").ok())
         .and_then(|s| gpu::Backend::parse(&s));
-    let selection = gpu::select(requested);
-
     // Chromium switches that depend on user settings must be set before
     // Qt WebEngine initialises.
     let early = core::settings::Settings::load();
+    let see_through = core::hyper::wants_transparent_window(&early.hypertheme);
+    let selection = gpu::select(requested, see_through);
     let mut chromium = std::env::var("QTWEBENGINE_CHROMIUM_FLAGS").unwrap_or_default();
     chromium.push_str(if early.smooth_scrolling { " --enable-smooth-scrolling" } else { " --disable-smooth-scrolling" });
     // Chromium's own Vulkan compositor is experimental on Linux and can hang
@@ -249,8 +249,12 @@ fn main() {
     std::env::set_var("QTWEBENGINE_CHROMIUM_FLAGS", chromium.trim());
     native::ffi::init_webengine();
     native::ffi::prepare_graphics(selection.backend.id());
-    // A see-through power hypertheme needs windows with an alpha channel.
-    if core::hyper::wants_transparent_window(&early.hypertheme) {
+    // Windows get an alpha channel, so a see-through power hypertheme
+    // (Liquid Glass) works the moment it's chosen, without a restart. Other
+    // themes paint every pixel, so nothing changes for them.
+    // OYNIX_OPAQUE_WINDOW=1 turns it off (then only such a theme chosen
+    // before start-up gets one).
+    if std::env::var("OYNIX_OPAQUE_WINDOW").map_or(true, |v| v != "1") || see_through {
         native::ffi::enable_window_alpha();
     }
 
@@ -285,6 +289,7 @@ fn main() {
         engine.load(&QUrl::from("qrc:/qt/qml/OyNIx/qml/Main.qml"));
     }
 
+    native::ffi::install_crash_log(&core::watchdog::log_path().to_string_lossy());
     core::watchdog::start(native::ffi::active_graphics_api().to_string());
     let code = app.as_mut().map(|a| a.exec()).unwrap_or(1);
     core::blocker::save_stats();

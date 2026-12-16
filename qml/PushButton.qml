@@ -14,6 +14,9 @@ AbstractButton {
     implicitHeight: 40
     implicitWidth: Math.max(64, lbl.implicitWidth + 2 * Theme.sx("button", "padding", 16))
     hoverEnabled: true
+    // A power theme's animate.zxx: hover and press scale (1 = none).
+    scale: !enabled ? 1 : pressed ? Theme.pressScale : hovered ? Theme.hoverScale : 1
+    Behavior on scale { enabled: Theme.hoverScale !== 1 || Theme.pressScale !== 1; NumberAnimation { duration: Theme.animFast; easing.type: Theme.easing } }
     focusPolicy: Qt.NoFocus
     readonly property color fg: !enabled ? Theme.alpha(Theme.surfaceFg, 0.38)
                                : primary ? (destructive ? Theme.errorFg : Theme.primaryFg)

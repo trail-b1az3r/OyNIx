@@ -17,7 +17,7 @@ use super::paths;
 
 /// Freezes shorter than this aren't recorded.
 const THRESHOLD: Duration = Duration::from_millis(1500);
-const MAX_LINES: usize = 200;
+const MAX_LINES: usize = 600;
 
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 static LAST_BEAT_MS: AtomicU64 = AtomicU64::new(0);
@@ -64,6 +64,10 @@ pub fn start(graphics: String) {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     let _ = std::thread::Builder::new().name("oynix-watchdog".into()).spawn(move || {
         let mut stalled_since: Option<(u64, bool)> = None;
+        let mut dumped = false;
+        // Debugging aid: OYNIX_FREEZE_TRAP=<ms> aborts during a freeze that
+        // long, so a debugger shows what the UI thread is stuck on.
+        let trap: Option<u64> = std::env::var("OYNIX_FREEZE_TRAP").ok().and_then(|v| v.parse().ok());
         loop {
             std::thread::sleep(Duration::from_millis(250));
             let last = LAST_BEAT_MS.load(Ordering::Relaxed);
@@ -80,6 +84,13 @@ pub fn start(graphics: String) {
                         if was_active { "window focused" } else { "window in background" }
                     ));
                     stalled_since = None;
+                    dumped = false;
+                }
+                Some((from, _)) if trap.is_some_and(|t| now.saturating_sub(from) > t) => std::process::abort(),
+                // Stuck for 3 s: note where (once per freeze).
+                Some((from, _)) if !dumped && now.saturating_sub(from) > 3000 => {
+                    dumped = true;
+                    crate::bridge::native::ffi::dump_ui_stack();
                 }
                 _ => {}
             }
