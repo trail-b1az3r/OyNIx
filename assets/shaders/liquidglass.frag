@@ -25,12 +25,16 @@ float sdRoundRect(vec2 p, vec2 b, float r) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
-vec3 sampleFrost(vec2 uv, vec2 px) {
-    // 9 taps on a small ring + centre: a cheap frost.
-    vec3 c = texture(source, uv).rgb * 0.2;
+// Premultiplied: what's behind may be see-through (a transparent window
+// shows the desktop), so alpha is carried along with the colour.
+vec4 sampleFrost(vec2 uv, vec2 px) {
+    // Centre + two staggered rings of 8 taps: an even frost, without the
+    // ghost copies a single ring leaves at large radii.
+    vec4 c = texture(source, uv) * 0.12;
     for (int i = 0; i < 8; i++) {
         float a = float(i) * 0.7853982;
-        c += texture(source, uv + vec2(cos(a), sin(a)) * px * frost).rgb * 0.1;
+        c += texture(source, uv + vec2(cos(a), sin(a)) * px * frost * 0.45) * 0.06;
+        c += texture(source, uv + vec2(cos(a + 0.3927), sin(a + 0.3927)) * px * frost) * 0.05;
     }
     return c;
 }
@@ -57,21 +61,23 @@ void main() {
     vec2 off = -n * lens * bend * px;
 
     // Dispersion: red bends least, blue most.
-    vec3 col;
-    col.r = sampleFrost(qt_TexCoord0 + off * 0.92, px).r;
-    col.g = sampleFrost(qt_TexCoord0 + off * 1.00, px).g;
-    col.b = sampleFrost(qt_TexCoord0 + off * 1.08, px).b;
+    vec4 g = sampleFrost(qt_TexCoord0 + off * 1.00, px);
+    vec3 col = vec3(sampleFrost(qt_TexCoord0 + off * 0.92, px).r, g.g,
+                    sampleFrost(qt_TexCoord0 + off * 1.08, px).b);
+    float alpha = g.a;
 
-    // Tint (the material's body colour).
-    col = mix(col, tint.rgb, tint.a);
+    // Tint (the material's body colour), laid over what's behind.
+    col = col * (1.0 - tint.a) + tint.rgb * tint.a;
+    alpha = alpha * (1.0 - tint.a) + tint.a;
 
     // Specular rim, lit from the pointer (or the top-left).
     vec2 light = pointer.x < -1000.0 ? normalize(vec2(-0.6, -1.0)) : normalize(pointer - half_ + vec2(1e-3));
     float edge = smoothstep(2.5, 0.0, abs(d + 1.0));
     float facing = 0.35 + 0.65 * max(dot(n, light), 0.0);
-    col += rim.rgb * rim.a * edge * facing;
-    // A soft inner sheen along the lit side.
-    col += rim.rgb * rim.a * 0.18 * lens * max(dot(n, light), 0.0);
+    // Specular rim and a soft inner sheen along the lit side.
+    float lit = rim.a * edge * facing + rim.a * 0.18 * lens * max(dot(n, light), 0.0);
+    col += rim.rgb * lit;
+    alpha = min(1.0, alpha + lit);
 
-    fragColor = vec4(col * inside, inside) * qt_Opacity;
+    fragColor = vec4(col, alpha) * inside * qt_Opacity;
 }

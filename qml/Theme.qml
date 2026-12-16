@@ -56,6 +56,16 @@ QtObject {
     readonly property var hyperGlobal: hyperOn && hyper.global ? hyper.global : ({})
     function globalSetting(k, d) { var v = hyperGlobal[k]; return v === undefined ? d : v }
     function glassSetting(k, d) { var g = hyperGlobal.glass; return g && g[k] !== undefined ? g[k] : d }
+    // global.zxx `glass: { blur, tint, opacity }` is the material of every
+    // glass element: bars, tabs, fields, buttons, cards, menus. The tint is
+    // mixed into the element's own colour, the opacity is how much of the
+    // element covers what's behind it, and blur frosts what shows through
+    // (in OyNIx's own content; the desktop is blurred by the compositor).
+    readonly property bool hyperGlass: hyperOn && hyperGlobal.glass !== undefined
+    readonly property color glassTint: glassSetting("tint", "transparent")
+    readonly property real glassOpacity: glassSetting("opacity", 0.6)
+    readonly property real glassBlur: glassSetting("blur", 4)
+    function glassy(c, a) { return alpha(glassTint.a > 0 ? Qt.tint(c, Qt.rgba(glassTint.r, glassTint.g, glassTint.b, 0.35)) : c, a) }
     // global.zxx `window: { transparent: true, opacity, surfaces }`: the
     // window itself is see-through (the desktop shows behind OyNIx, and a
     // compositor such as Hyprland or KWin blurs it). Needs the window's
@@ -152,9 +162,13 @@ QtObject {
     function role(n) {
         var c = scheme[n] || "#ff00ff"
         // A see-through theme: surfaces let the desktop show through.
-        if (seeThrough && n.indexOf("surface") === 0) return alpha(c, n === "surface" ? windowOpacity : surfaceOpacity)
+        if (seeThrough && n === "surface") return alpha(c, windowOpacity)
+        if (seeThrough && n.indexOf("surface") === 0) return hyperGlass ? glassy(c, surfaceOpacity) : alpha(c, surfaceOpacity)
         // Coloured containers (primaryContainer, …) are glass too, a little denser.
         if (seeThrough && n.indexOf("on") !== 0 && /Container$/.test(n)) return alpha(c, Math.min(1, surfaceOpacity + 0.2))
+        // Glass settings without a see-through window: containers (cards,
+        // fields, menus) are the theme's glass over the page and backdrop.
+        if (hyperGlass && /^surfaceContainer/.test(n)) return glassy(c, Math.max(glassOpacity, 0.55))
         return c
     }
     // An opaque version of a colour (web pages keep a solid background).
@@ -230,12 +244,12 @@ QtObject {
     // gradient backdrops. ──
     // Neumorphic styles: solid surface with a faint rim (depth comes from Neu).
     // Classic: OyNIx's flat look — solid containers, no rim or specular line.
-    readonly property color glassFill: neu ? surface : classic ? surfaceContainerHighest : alpha(glassSetting("tint", surfaceContainerHighest), glassSetting("opacity", dark ? 0.55 : 0.62))
-    readonly property color glassFillStrong: neu ? surface : classic ? surfaceContainerHighest : alpha(surfaceContainerHighest, dark ? 0.78 : 0.86)
+    readonly property color glassFill: hyperGlass ? glassy(opaque(surfaceContainerHighest), glassOpacity) : neu ? surface : classic ? surfaceContainerHighest : alpha(surfaceContainerHighest, dark ? 0.55 : 0.62)
+    readonly property color glassFillStrong: hyperGlass ? glassy(opaque(surfaceContainerHighest), Math.min(1, glassOpacity + 0.2)) : neu ? surface : classic ? surfaceContainerHighest : alpha(surfaceContainerHighest, dark ? 0.78 : 0.86)
     readonly property color glassRim: edge > 0 ? edgeColor : neu ? alpha(dark ? "#ffffff" : "#000000", 0.04) : classic ? "transparent" : dark ? alpha("#ffffff", 0.14) : alpha(outlineVariant, 0.65)
     readonly property color glassSpecular: !glass ? "transparent" : dark ? alpha("#ffffff", 0.20) : alpha("#ffffff", 0.95)
     readonly property color glassShadow: alpha("#000000", dark ? 0.35 : 0.10)
-    readonly property color glassBar: panel("toolbar", "fill", "") !== "" ? panel("toolbar", "fill", "") : neu ? surface : classic ? surfaceContainer : alpha(surfaceContainer, dark ? 0.88 : 0.86)
+    readonly property color glassBar: panel("toolbar", "fill", "") !== "" ? panel("toolbar", "fill", "") : hyperGlass ? glassy(opaque(surfaceContainer), seeThrough ? surfaceOpacity : Math.max(glassOpacity, 0.7)) : neu ? surface : classic ? surfaceContainer : alpha(surfaceContainer, dark ? 0.88 : 0.86)
     readonly property color glassBarPrivate: alpha(Qt.tint(surfaceContainer, alpha(tertiary, dark ? 0.18 : 0.14)), 0.9)
     // Smallest click target for icon buttons (Apple / M3 guidance).
     readonly property int target: 40
@@ -267,8 +281,42 @@ QtObject {
     readonly property int displaySize: fmt("displaySize", 45)
 
     // ── Motion: expressive springs ──
-    readonly property int animFast: Core.lowPowerMode ? 0 : 150
-    readonly property int anim: Core.lowPowerMode ? 0 : 300
+    // A power theme's animate.zxx sets the motion (speed 2 is twice as
+    // fast, 0 is none); without one, nothing changes.
+    readonly property var animate: hyperOn && hyper.animate ? hyper.animate : ({})
+    function animSetting(group, k, d) { var g = group ? animate[group] : animate; return g && g[k] !== undefined ? g[k] : d }
+    readonly property real motionSpeed: Core.lowPowerMode ? 0 : Math.max(0, animSetting("", "speed", 1))
+    function dur(ms) { return motionSpeed <= 0 ? 0 : Math.round(ms / motionSpeed) }
+    readonly property int easing: { var e = animSetting("", "easing", "OutCubic"); return Easing[e] !== undefined ? Easing[e] : Easing.OutCubic }
+    readonly property real hoverScale: motionSpeed > 0 ? animSetting("hover", "scale", 1) : 1
+    readonly property real pressScale: motionSpeed > 0 ? animSetting("press", "scale", 1) : 1
+    readonly property string pageEnter: motionSpeed > 0 ? animSetting("page", "enter", "none") : "none"
+    readonly property int pageDuration: dur(animSetting("page", "duration", 260))
+    readonly property string tabOpen: motionSpeed > 0 ? animSetting("tabs", "open", "none") : "none"
+    readonly property int tabDuration: dur(animSetting("tabs", "duration", 220))
+    readonly property string menuOpen: motionSpeed > 0 ? animSetting("menus", "open", "fade") : "none"
+    readonly property int menuDuration: dur(animSetting("menus", "duration", 150))
+    // animations.zsg's sprite sheet (drawn once, in the background).
+    readonly property var shaderAnim: animSetting("", "shader", null) || ({})
+    readonly property int sheetWidth: shaderAnim.width || 240
+    readonly property int sheetHeight: shaderAnim.height || 150
+    readonly property int sheetFrames: shaderAnim.frames || 24
+    readonly property int sheetDuration: shaderAnim.duration || 6000
+    readonly property real sheetOpacity: shaderAnim.opacity !== undefined ? shaderAnim.opacity : 1
+    property string animationSheet: ""
+    function checkSheet() { animationSheet = hyperOn && hyper.power === true && motionSpeed > 0 ? Core.hyperthemeAnimationSheet(sheetWidth, sheetHeight, sheetFrames) : "" }
+    onHyperChanged: checkSheet()
+    readonly property Timer sheetPoll: Timer {
+        interval: 1000; repeat: true
+        running: Theme.hyperOn && Theme.hyper.power === true && Theme.animationSheet === "" && Theme.motionSpeed > 0
+        onTriggered: Theme.checkSheet()
+    }
+    readonly property string animationsQml: hyperOn && hyper.animationsQml ? hyper.animationsQml : ""
+    // Something happened that a theme's animations.qml may animate:
+    // pageShown(item), tabOpened(item), menuOpened(item), navigated(url).
+    signal animEvent(string name, var arg)
+    readonly property int animFast: dur(150)
+    readonly property int anim: dur(300)
     readonly property real springFast: Core.lowPowerMode ? 100 : 7.0
     readonly property real springDefault: Core.lowPowerMode ? 100 : 4.5
     readonly property real damping: 0.42

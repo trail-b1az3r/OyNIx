@@ -56,10 +56,16 @@ Popup {
         onActivated: pop.close()
     }
 
+    // A power theme's animate.zxx can set how menus open (menus.open:
+    // "scale", "fade", "drop" or "none", and menus.duration).
+    readonly property bool themedMotion: Theme.animate.menus !== undefined
+    readonly property real openFrom: !themedMotion ? 1 : Theme.menuOpen === "scale" ? 0.9 : Theme.menuOpen === "drop" ? 0.97 : 1
     enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.animFast }
-        SpringAnimation { property: "scale"; from: 0.85; to: 1; spring: Theme.springDefault; damping: Theme.damping }
+        NumberAnimation { property: "opacity"; from: Theme.menuOpen === "none" ? 1 : 0; to: 1; duration: pop.themedMotion ? Theme.menuDuration : Theme.animFast }
+        SpringAnimation { property: "scale"; from: pop.themedMotion ? 1 : 0.85; to: 1; spring: Theme.springDefault; damping: Theme.damping }
+        NumberAnimation { property: "scale"; from: pop.openFrom; to: 1; duration: pop.themedMotion ? Theme.menuDuration : 0; easing.type: Theme.easing }
     }
+    onOpened: Theme.animEvent("menuOpened", pop)
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
 
     background: Item {

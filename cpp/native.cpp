@@ -4,6 +4,14 @@
 #include <QtCore/QByteArray>
 #include <QtCore/QCoreApplication>
 #include <algorithm>
+#include <csignal>
+#include <cstring>
+#include <ctime>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <string>
+#include <unistd.h>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QJsonArray>
@@ -155,6 +163,63 @@ void enable_window_alpha() {
     g_windowAlpha = true;
 }
 bool window_alpha() { return g_windowAlpha; }
+
+// ── Crash and freeze reports ────────────────────────────────────────
+// Crashes and long freezes are written to the freeze log (Settings ›
+// About › Responsiveness) with a backtrace, so a report says where OyNIx
+// was. Only async-signal-safe calls run in the handlers.
+static int g_crashFd = -1;
+static pthread_t g_uiThread;
+static void write_str(const char *s) { if (g_crashFd >= 0) { ssize_t r = write(g_crashFd, s, strlen(s)); (void)r; } }
+static void write_num(long v) {
+    char buf[24]; int i = 23; buf[i] = 0;
+    if (v <= 0) { buf[--i] = '0'; } else { while (v > 0 && i > 0) { buf[--i] = char('0' + v % 10); v /= 10; } }
+    write_str(buf + i);
+}
+static void write_stack(const char *what) {
+    void *frames[48];
+    int n = backtrace(frames, 48);
+    write_num(long(time(nullptr)));
+    write_str(" ");
+    write_str(what);
+    write_str("\n");
+    // One frame per line, indented (the log's reader shows them under the entry).
+    for (int i = 2; i < n; i++) {
+        write_str("  ");
+        backtrace_symbols_fd(frames + i, 1, g_crashFd);
+    }
+}
+static void on_crash(int sig) {
+    const char *name = sig == SIGSEGV ? "OyNIx crashed (SIGSEGV, invalid memory access) in:"
+                     : sig == SIGABRT ? "OyNIx crashed (SIGABRT, aborted) in:"
+                     : sig == SIGBUS ? "OyNIx crashed (SIGBUS) in:"
+                     : sig == SIGFPE ? "OyNIx crashed (SIGFPE) in:" : "OyNIx crashed (SIGILL) in:";
+    write_stack(name);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void on_dump(int) { write_stack("The interface was stuck in:"); }
+void install_crash_log(rust::Str path) {
+    std::string p(path.data(), path.size());
+    g_crashFd = open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (g_crashFd < 0) return;
+    g_uiThread = pthread_self();
+    void *prime[1];
+    backtrace(prime, 1); // loads libgcc now, not inside a handler
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_crash;
+    sa.sa_flags = SA_RESETHAND;
+    for (int sig : { SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL }) sigaction(sig, &sa, nullptr);
+    struct sigaction sd;
+    memset(&sd, 0, sizeof sd);
+    sd.sa_handler = on_dump;
+    sd.sa_flags = SA_RESTART;
+    // A real-time signal: Chromium, running in this process, may use SIGUSR1/2.
+    sigaction(SIGRTMIN + 6, &sd, nullptr);
+}
+// From the watchdog thread: the UI thread writes its own stack.
+void dump_ui_stack() { if (g_crashFd >= 0) pthread_kill(g_uiThread, SIGRTMIN + 6); }
 
 // Qt on Wayland waits for the compositor's "frame done" after each frame;
 // if none arrives in time it marks the window unexposed and stops drawing

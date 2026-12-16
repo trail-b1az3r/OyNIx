@@ -15,6 +15,8 @@ void prepare_graphics(int32_t backend);
 // Windows get an alpha channel, so a see-through theme shows the desktop.
 void enable_window_alpha();
 bool window_alpha();
+void install_crash_log(rust::Str path);
+void dump_ui_stack();
 
 // Must run before QGuiApplication is constructed.
 void init_webengine();

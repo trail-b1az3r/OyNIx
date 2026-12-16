@@ -1401,8 +1401,8 @@ Rectangle {
                     wrapMode: Text.WordWrap; elide: Text.ElideNone
                     color: Theme.textDim; font.pixelSize: 12
                     text: freezeSection.log === ""
-                          ? qsTr("No freezes recorded. If OyNIx stops responding for more than a second and a half, it is noted here.")
-                          : qsTr("Times OyNIx stopped responding, newest last. Include these when reporting a problem.")
+                          ? qsTr("No freezes or crashes recorded. If OyNIx stops responding for more than a second and a half, or closes unexpectedly, it is noted here with where it was.")
+                          : qsTr("Times OyNIx stopped responding or crashed, newest last, with where it was. Include these when reporting a problem.")
                 }
                 Txt {
                     visible: freezeSection.log !== ""
@@ -1411,6 +1411,7 @@ Rectangle {
                     font.family: "monospace"; font.pixelSize: 11
                     textFormat: Text.PlainText
                     text: freezeSection.log.split("\n").map(function (l) {
+                        if (!/^\d/.test(l)) return l // a backtrace line under a crash or freeze
                         var p = l.split(" "), t = new Date(parseInt(p[0]) * 1000)
                         return t.toLocaleString(Qt.locale(), "d MMM HH:mm:ss") + "  " + p.slice(1).join(" ")
                     }).join("\n")

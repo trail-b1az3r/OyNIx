@@ -7,6 +7,9 @@ import OyNIx
 // the remaining width equally. Tabs can be dragged to reorder.
 Item {
     id: strip
+    // Tabs restored at start-up don't animate in; ones opened later do.
+    property bool ready: false
+    Timer { interval: 1500; running: true; onTriggered: strip.ready = true }
     property var win
     property bool compact: false
     readonly property int count: win.tabs.count
@@ -87,6 +90,22 @@ Item {
                 Behavior on x { enabled: !dragArea.drag.active; NumberAnimation { duration: Theme.anim; easing.type: Easing.OutCubic } }
                 Behavior on width { NumberAnimation { duration: Theme.animFast } }
                 HoverHandler { id: hov }
+                // A power theme's animate.zxx: a new tab pops, slides or fades in
+                // (tabs.open), and its animations.qml hears about it.
+                Component.onCompleted: {
+                    if (!strip.ready || !strip.visible) return
+                    Theme.animEvent("tabOpened", t)
+                    if (Theme.tabOpen === "none" || Theme.tabDuration <= 0) return
+                    t.opacity = 0
+                    if (Theme.tabOpen === "pop") t.scale = 0.6
+                    tabIn.start()
+                }
+                ParallelAnimation {
+                    id: tabIn
+                    NumberAnimation { target: t; property: "opacity"; to: 1; duration: Theme.tabDuration; easing.type: Theme.easing }
+                    NumberAnimation { target: t; property: "scale"; to: 1; duration: Theme.tabDuration; easing.type: Easing.OutBack }
+                    onStopped: { t.opacity = 1; t.scale = 1 }
+                }
                 // Neumorphic theme: the selected tab stands out of the bar.
                 Neu { z: -1; anchors.fill: parent; radius: parent.radius; visible: Theme.neu && parent.current; depth: 3 }
                 HardShadow { radius: parent.radius; visible: Theme.hard && t.current }

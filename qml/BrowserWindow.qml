@@ -818,6 +818,52 @@ ApplicationWindow {
         }
         onStatusChanged: if (status === Loader.Error) console.warn("global.qml didn't load: see the messages above")
     }
+    // A power theme's animations.zsg, looped over the window (drawn once
+    // into a sprite sheet in the background, then played back).
+    AnimatedSprite {
+        anchors.fill: parent
+        z: 899
+        enabled: false
+        visible: Theme.animationSheet !== "" && Theme.motionSpeed > 0
+        running: visible && win.visibility !== Window.Minimized
+        source: Theme.animationSheet
+        frameWidth: Theme.sheetWidth
+        frameHeight: Theme.sheetHeight
+        frameCount: Theme.sheetFrames
+        frameDuration: Math.max(16, Math.round(Theme.sheetDuration / Math.max(1, Theme.sheetFrames) / Math.max(0.05, Theme.motionSpeed)))
+        interpolate: true
+        loops: AnimatedSprite.Infinite
+        opacity: Theme.sheetOpacity
+    }
+    // A power theme's animations.qml: told when pages, tabs and menus
+    // appear (its pageShown, tabOpened, menuOpened and navigated functions).
+    Loader {
+        id: animationsLayer
+        anchors.fill: parent
+        z: 902
+        enabled: false
+        active: Theme.animationsQml !== "" && Theme.motionSpeed > 0
+        source: Theme.animationsQml
+        onLoaded: {
+            if ("ui" in item) item.ui = uiRoot
+            if ("window" in item) item.window = win
+            if ("theme" in item) item.theme = Theme
+            if ("anim" in item) item.anim = Qt.binding(function () { return Theme.animate })
+        }
+        onStatusChanged: if (status === Loader.Error) console.warn("animations.qml didn't load: see the messages above")
+    }
+    Connections {
+        target: Theme
+        enabled: animationsLayer.status === Loader.Ready
+        function onAnimEvent(name, arg) {
+            var it = animationsLayer.item
+            // Only events from this window (another window's tab or menu isn't ours).
+            if (arg && typeof arg === "object" && arg.win !== undefined && arg.win !== win) return
+            if (it && typeof it[name] === "function") {
+                try { it[name](arg) } catch (e) { console.warn("animations.qml " + name + ": " + e) }
+            }
+        }
+    }
 
     // ── Layout ──────────────────────────────────────────────────────
     ColumnLayout {
